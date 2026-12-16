@@ -319,6 +319,8 @@ Use the same input and settings on a target VPS before planning a queue. CPU typ
 
 ## Two-hour benchmark
 
+Download the [interactive benchmark report](docs/vindex-benchmark.html) and open it in a browser to compare CPU and memory use over time, listen to the audio sample and inspect three frames. The file works offline. It opens in English. Select **ES** for Spanish.
+
 On December 16, 2026, Vindex indexed the first two hours of [Lightning Talk Showcase](https://commons.wikimedia.org/wiki/File:Wikimania_2023_-_Plenary_-_18_August_-_Lightning_Talk_Showcase.webm) by Wikimania 2023 ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). The 1080p WebM derivative was trimmed without transcoding. It contains 25 fps VP9 video and stereo Opus audio. Both runs used all six tracks, a 2000 ms nominal visual interval, automatic speech language detection, three inference threads per main model and the same Docker image. Each run used a fresh Linux volume with no network or swap.
 
 | Mode | Wall time | Speed | Mean cores | Total peak | Sampled working peak | Database |
