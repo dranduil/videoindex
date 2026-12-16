@@ -49,5 +49,24 @@ def clip(path, start, end, target):
     subprocess.run(args, check=True)
 
 
+def frame(path, start, end, target):
+    args = input_args(path, start) + [
+        "-map", "0:v:0", "-frames:v", "1", "-an", "-threads", "1",
+        "-vf", "scale=960:960:force_original_aspect_ratio=decrease", "-q:v", "3",
+        "-c:v", "mjpeg", "-f", "image2", "-update", "1", "-y", target,
+    ]
+    subprocess.run(args, check=True)
+
+
+def audio(path, start, end, target):
+    args = input_args(path, start) + [
+        "-map", "0:a:0", "-vn", "-t", str((end - start) / 1000),
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav",
+        "-map_metadata", "-1", "-y", target,
+    ]
+    subprocess.run(args, check=True)
+
+
 if __name__ == "__main__":
-    clip(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
+    functions = {"clip": clip, "frame": frame, "audio": audio}
+    functions[sys.argv[1]](sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5])

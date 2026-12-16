@@ -20,10 +20,10 @@ import (
 )
 
 type Options struct {
-	Path     string   `json:"path"`
-	Tracks   []string `json:"tracks"`
-	Interval int64    `json:"interval_ms"`
-	Language string   `json:"language,omitempty"`
+	Path     string   `json:"path" jsonschema:"Existing file path relative to the media directory."`
+	Tracks   []string `json:"tracks,omitempty" jsonschema:"Optional groups. Choose scenes, visual, speech, silence, sounds and gestures. Omit for all six."`
+	Interval int64    `json:"interval_ms,omitempty" jsonschema:"Nominal image sampling interval in milliseconds. Default 2000. Range 250 to 60000."`
+	Language string   `json:"language,omitempty" jsonschema:"Short speech language code. Omit to detect language per segment on multilingual recordings."`
 }
 
 type Video struct {
@@ -40,10 +40,10 @@ type Video struct {
 }
 
 type App struct {
-	db                          *sql.DB
-	data, media, python, worker string
-	encoder                     textEncoder
-	clips                       chan struct{}
+	db          *sql.DB
+	data, media string
+	encoder     textEncoder
+	clips       chan struct{}
 }
 
 var allTracks = []string{"scenes", "visual", "speech", "silence", "sounds", "gestures"}
@@ -101,11 +101,7 @@ func openApp() (*App, error) {
 		db.Close()
 		return nil, err
 	}
-	python := "python3"
-	if _, err := os.Stat(".venv/bin/python"); err == nil {
-		python = ".venv/bin/python"
-	}
-	return &App{db: db, data: data, media: media, python: env("VINDEX_PYTHON", python), worker: env("VINDEX_WORKER", "worker"), clips: make(chan struct{}, 1)}, nil
+	return &App{db: db, data: data, media: media, clips: make(chan struct{}, 1)}, nil
 }
 
 func (a *App) lock() (*os.File, error) {

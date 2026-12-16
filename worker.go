@@ -41,8 +41,13 @@ type message struct {
 	Audio    bool   `json:"has_audio"`
 }
 
-func (a *App) command(ctx context.Context, script string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, a.python, append([]string{filepath.Join(a.worker, script+".py")}, args...)...)
+func workerCommand(ctx context.Context, script string, args ...string) *exec.Cmd {
+	python := "python3"
+	if _, err := os.Stat(".venv/bin/python"); err == nil {
+		python = ".venv/bin/python"
+	}
+	entry := filepath.Join(env("VINDEX_WORKER", "worker"), script+".py")
+	cmd := exec.CommandContext(ctx, env("VINDEX_PYTHON", python), append([]string{entry}, args...)...)
 	for _, s := range os.Environ() {
 		if !strings.HasPrefix(s, "VINDEX_TOKEN=") {
 			cmd.Env = append(cmd.Env, s)
@@ -102,7 +107,7 @@ func (a *App) analyze(ctx context.Context, v Video, path string) error {
 	cfg, _ := json.Marshal(v.Options)
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := a.command(run, "index", path, string(cfg))
+	cmd := workerCommand(run, "index", path, string(cfg))
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -164,7 +169,7 @@ func (a *App) ingest(id string, r io.Reader) error {
 		case "probe":
 			duration = m.Duration
 			_, err = a.db.Exec("UPDATE videos SET duration=?,audio=? WHERE id=?", duration, m.Audio, id)
-		case "video", "audio", "done":
+		case "video", "audio", "parallel", "done":
 			if err = flush(); err != nil {
 				return err
 			}
@@ -222,7 +227,7 @@ func (a *App) embed(ctx context.Context, query string) ([]byte, error) {
 		return nil, err
 	}
 	if e.cmd == nil {
-		cmd := a.command(context.Background(), "semantic")
+		cmd := workerCommand(context.Background(), "semantic")
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			return nil, err
@@ -258,16 +263,19 @@ func (a *App) embed(ctx context.Context, query string) ([]byte, error) {
 	return b, nil
 }
 
+var errNotFound = errors.New("video not found")
+var errNotReady = errors.New("index is not ready")
+
 func (a *App) ready(id string) (Video, error) {
 	v, err := a.video(id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return v, errors.New("video not found")
+		return v, errNotFound
 	}
 	if err != nil {
 		return v, err
 	}
 	if v.Status != "ready" {
-		return v, errors.New("index is not ready")
+		return v, errNotReady
 	}
 	return v, nil
 }

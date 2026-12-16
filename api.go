@@ -38,46 +38,30 @@ func parse(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (a *App) clip(w http.ResponseWriter, r *http.Request) {
-	v, err := a.ready(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, err)
-		return
-	}
 	start, e1 := strconv.ParseInt(r.URL.Query().Get("start_ms"), 10, 64)
 	end, e2 := strconv.ParseInt(r.URL.Query().Get("end_ms"), 10, 64)
-	if e1 != nil || e2 != nil || start < 0 || end <= start || end > v.Duration || end-start > 60000 {
-		fail(w, 400, errors.New("provide a valid interval up to 60000 ms"))
+	if e1 != nil || e2 != nil {
+		if _, err := a.ready(r.PathValue("id")); err != nil {
+			fail(w, 404, err)
+			return
+		}
+		fail(w, 400, errInterval)
 		return
 	}
-	path, id, err := a.source(v.Options)
-	if err != nil || id != v.ID {
-		fail(w, 409, errors.New("source changed or unavailable"))
-		return
-	}
-	select {
-	case a.clips <- struct{}{}:
-		defer func() { <-a.clips }()
-	default:
-		fail(w, 429, errors.New("clip exporter busy"))
-		return
-	}
-	out, err := os.CreateTemp("", "vindex-*.mp4")
+	f, err := a.render(r.Context(), "clip", Interval{ID: r.PathValue("id"), Start: start, End: end})
 	if err != nil {
-		fail(w, 500, errors.New("temporary storage unavailable"))
-		return
-	}
-	defer os.Remove(out.Name())
-	out.Close()
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
-	cmd := a.command(ctx, "media", path, strconv.FormatInt(start, 10), strconv.FormatInt(end, 10), out.Name())
-	if err = cmd.Run(); err != nil {
-		fail(w, 500, errors.New("clip generation failed"))
-		return
-	}
-	f, err := os.Open(out.Name())
-	if err != nil {
-		fail(w, 500, errors.New("clip unavailable"))
+		switch {
+		case errors.Is(err, errInterval):
+			fail(w, 400, err)
+		case errors.Is(err, errBusy):
+			fail(w, 429, err)
+		case errors.Is(err, errChanged):
+			fail(w, 409, err)
+		case errors.Is(err, errNotFound), errors.Is(err, errNotReady):
+			fail(w, 404, err)
+		default:
+			fail(w, 500, errors.New("clip generation failed"))
+		}
 		return
 	}
 	defer f.Close()
@@ -87,6 +71,7 @@ func (a *App) clip(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handler(token string) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/mcp", a.mcpHTTP())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok"})
 	})

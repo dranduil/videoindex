@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
+COPY examples ./examples
 RUN --mount=type=cache,target=/root/.cache/go-build go test -trimpath ./... && go build -trimpath -o /usr/local/bin/vindex .
 
 FROM python:3.12-slim-trixie AS runtime
@@ -15,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles
 FROM runtime
 COPY --from=build /usr/local/bin/vindex /usr/local/bin/vindex
 COPY worker ./worker
+COPY tools ./tools
+COPY examples ./examples
 RUN mkdir data media models && chown 1000:1000 data media models
 USER 1000:1000
 ENTRYPOINT ["vindex"]

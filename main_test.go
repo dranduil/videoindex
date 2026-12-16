@@ -84,7 +84,7 @@ func TestTemporalSearch(t *testing.T) {
 	}
 	stream := `{"stage":"probe","duration_ms":15000,"has_audio":true}
  {"kind":"speech","start_ms":0,"end_ms":5200,"text":"See the café now","words":[{"start_ms":0,"end_ms":200,"text":"See"},{"start_ms":210,"end_ms":400,"text":"the"},{"start_ms":410,"end_ms":760,"text":"café"},{"start_ms":4900,"end_ms":5200,"text":"now"}]}
- {"kind":"gesture","start_ms":1200,"end_ms":1700,"text":"thumb up"}
+ {"kind":"gesture","start_ms":1200,"end_ms":1700,"text":"thumb up","confidence":0.85}
  {"kind":"sound","start_ms":2700,"end_ms":3900,"text":"Laughter"}
  {"stage":"done"}`
 	if err = a.ingest(v.ID, strings.NewReader(stream)); err != nil {
@@ -104,6 +104,27 @@ func TestTemporalSearch(t *testing.T) {
 	h := result[0]
 	if h.Start != 210 || h.End != 760 || len(h.Matches) != 2 || h.ClipStart != 0 || h.ClipEnd != 5900 {
 		t.Fatal(h)
+	}
+	q.After[0].MinDuration = 500
+	q.After[0].MinConfidence = 0.85
+	q.MinDuration = 550
+	if result, err = a.search(t.Context(), q); err != nil || len(result) != 1 {
+		t.Fatal("inclusive thresholds", result, err)
+	}
+	q.MinDuration++
+	if result, err = a.search(t.Context(), q); err != nil || len(result) != 0 {
+		t.Fatal("duration should apply to the aligned phrase", result, err)
+	}
+	q.MinDuration--
+	q.After[0].MinConfidence = 0.86
+	if result, err = a.search(t.Context(), q); err != nil || len(result) != 0 {
+		t.Fatal("low confidence gesture should be excluded", result, err)
+	}
+	q.After[0].MinConfidence = 0
+	for _, f := range []Filter{{MinDuration: -1}, {MinConfidence: -0.1}, {MinConfidence: 1.1}, {MinConfidence: 0.7, Kind: "speech"}} {
+		if _, err = a.search(t.Context(), Query{ID: v.ID, Filter: f}); err == nil {
+			t.Fatal("accepted invalid threshold", f)
+		}
 	}
 	q.After[1].Within--
 	result, err = a.search(context.Background(), q)

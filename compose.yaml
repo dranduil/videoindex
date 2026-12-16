@@ -17,6 +17,8 @@ services:
     tmpfs:
       - /tmp:size=768m,mode=1777
     environment:
+      VINDEX_PARALLEL: "${VINDEX_PARALLEL:-1}"
+      VINDEX_MCP_READ_ONLY: "${VINDEX_MCP_READ_ONLY:-0}"
       VINDEX_ADDR: "0.0.0.0:8090"
       VINDEX_THREADS: "${VINDEX_THREADS:-3}"
       VINDEX_TOKEN: "${VINDEX_TOKEN:?Run make server-init first}"

@@ -1,6 +1,8 @@
 import json
 import os
 import sys
+import threading
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 
 import numpy as np
@@ -12,8 +14,52 @@ from sensors import classify_hands, classify_sounds, sensor
 THREADS = int(os.getenv("VINDEX_THREADS", "3"))
 
 
+OUTPUT_LOCK = threading.Lock()
+
+
 def send(**fields):
-    print(json.dumps(fields, ensure_ascii=False, allow_nan=False), flush=True)
+    line = json.dumps(fields, ensure_ascii=False, allow_nan=False)
+    with OUTPUT_LOCK:
+        print(line, flush=True)
+
+
+class Progress:
+    def __init__(self, duration, parallel):
+        self.duration = duration
+        self.parallel = parallel
+        self.positions = {"video": 0, "audio": 0}
+        self.cancelled = threading.Event()
+        self.lock = threading.Lock()
+
+    def update(self, stage, position):
+        if self.cancelled.is_set():
+            raise InterruptedError("Another indexing stage failed")
+        with self.lock:
+            self.positions[stage] = min(position, self.duration)
+            if self.parallel:
+                send(stage="parallel", position_ms=sum(self.positions.values()) // 2)
+            else:
+                send(stage=stage, position_ms=self.positions[stage])
+
+    def run(self, name, function, args):
+        self.update(name, 0)
+        function(*args, self)
+        self.update(name, self.duration)
+
+
+def process_tracks(tasks, duration, parallel):
+    progress = Progress(duration, parallel and len(tasks) == 2)
+    if not progress.parallel:
+        for task in tasks:
+            progress.run(*task)
+        return
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        jobs = [executor.submit(progress.run, *task) for task in tasks]
+        done, _ = wait(jobs, return_when=FIRST_EXCEPTION)
+        for job in done:
+            if job.exception() is not None:
+                progress.cancelled.set()
+                job.result()
 
 
 def event(kind, start, end, label, **extra):
@@ -43,11 +89,13 @@ class Spans:
                 del self.active[label]
 
 
-def audio_pass(path, tracks, language, duration):
+def audio_pass(path, tracks, language, duration, progress):
     with ExitStack() as stack:
         if "speech" in tracks:
+            import ctranslate2
             from faster_whisper import WhisperModel
 
+            ctranslate2.set_random_seed(42)
             transcriber = WhisperModel(str(ROOT / "speech"), device="cpu", compute_type="int8",
                                        cpu_threads=THREADS, num_workers=1, local_files_only=True)
         if "sounds" in tracks:
@@ -56,7 +104,7 @@ def audio_pass(path, tracks, language, duration):
         silence = Spans("silence", 0, 500)
         for offset, samples in audio_chunks(path):
             if offset:
-                send(stage="audio", position_ms=offset)
+                progress.update("audio", offset)
             frames = len(samples) // 1600
             if "silence" in tracks and frames:
                 levels = np.mean(samples[:frames * 1600].reshape(frames, 1600) ** 2, axis=1)
@@ -69,7 +117,7 @@ def audio_pass(path, tracks, language, duration):
                     sounds.add(label, t, min(t + 960, duration), score)
             if "speech" in tracks:
                 segments, _ = transcriber.transcribe(
-                    samples, language=language or None, beam_size=4, vad_filter=True,
+                    samples, language=language or None, multilingual=not language, beam_size=4, vad_filter=True,
                     word_timestamps=True, condition_on_previous_text=False)
                 for seg in segments:
                     words = [{"text": w.word.strip(), "start_ms": offset + round(1000 * w.start),
@@ -81,7 +129,7 @@ def audio_pass(path, tracks, language, duration):
         sounds.flush()
 
 
-def video_pass(container, stream, tracks, interval, duration, origin):
+def video_pass(container, stream, tracks, interval, duration, origin, progress):
     with ExitStack() as stack:
         if "visual" in tracks:
             from semantic import encoder, image_vector
@@ -104,7 +152,7 @@ def video_pass(container, stream, tracks, interval, duration, origin):
                 continue
             scan = (t // step + 1) * step
             if t >= report:
-                send(stage="video", position_ms=t)
+                progress.update("video", t)
                 report = t + 10000
             thumb = frame.reformat(width=64, height=36, format="gray").to_ndarray().astype(np.int16)
             change = np.abs(thumb - previous) if previous is not None else None
@@ -159,11 +207,13 @@ def run(path, config):
         for name in MANIFEST:
             if name.split("/")[0] in tracks and not (ROOT / name).is_file():
                 raise ValueError("Missing " + name + ". Run vindex models first.")
+        tasks = []
         if tracks & {"visual", "scenes", "gestures"}:
-            video_pass(container, container.streams.video[0], tracks, config["interval_ms"], duration, origin)
-    if tracks & {"speech", "sounds", "silence"}:
-        send(stage="audio", position_ms=0)
-        audio_pass(path, tracks, config.get("language"), duration)
+            tasks.append(("video", video_pass, (
+                container, container.streams.video[0], tracks, config["interval_ms"], duration, origin)))
+        if tracks & {"speech", "sounds", "silence"}:
+            tasks.append(("audio", audio_pass, (path, tracks, config.get("language"), duration)))
+        process_tracks(tasks, duration, os.getenv("VINDEX_PARALLEL") == "1")
     send(stage="done", position_ms=duration)
 
 

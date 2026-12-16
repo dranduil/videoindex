@@ -1,8 +1,41 @@
 import atexit
 import multiprocessing
+import sys
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 
 from models import ROOT
+
+
+class GestureSession:
+    def __init__(self, create):
+        self.create = create
+        self.model = create()
+        self.recent = deque(maxlen=8)
+
+    def close(self):
+        self.model.close()
+
+    def recognize_for_video(self, image, timestamp):
+        for attempt in range(3):
+            try:
+                if attempt:
+                    for previous, at in self.recent:
+                        self.model.recognize_for_video(previous, at)
+                result = self.model.recognize_for_video(image, timestamp)
+            except RuntimeError as exc:
+                if "Packet isn't the sole owner of the holder" not in str(exc) or attempt == 2:
+                    raise
+                print(f"Restarting the gesture recognizer at {timestamp} ms, retry {attempt + 1}", file=sys.stderr)
+                try:
+                    self.model.close()
+                except RuntimeError as close_error:
+                    if "Packet isn't the sole owner of the holder" not in str(close_error):
+                        raise
+                self.model = self.create()
+                continue
+            self.recent.append((image, timestamp))
+            return result
 
 
 def load_detector(task):
@@ -14,7 +47,7 @@ def load_detector(task):
         options = vision.GestureRecognizerOptions(
             base_options=mp.tasks.BaseOptions(model_asset_path=str(ROOT / "gestures/gesture_recognizer.task")),
             running_mode=vision.RunningMode.VIDEO, num_hands=2)
-        detector = vision.GestureRecognizer.create_from_options(options)
+        detector = GestureSession(lambda: vision.GestureRecognizer.create_from_options(options))
     else:
         audio = mp.tasks.audio
         options = audio.AudioClassifierOptions(

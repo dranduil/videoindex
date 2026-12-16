@@ -1,0 +1,19 @@
+{
+  "goal": "Find candidates for a 30-second conference highlight. Prioritize closing remarks followed by applause and a clear thumbs-up. Verify each candidate before cutting.",
+  "language": "en",
+  "targets": [
+    {
+      "kind": "speech",
+      "text": "thank you",
+      "after": [
+        {"kind": "sound", "text": "applause", "within_ms": 3000}
+      ]
+    },
+    {
+      "kind": "gesture",
+      "text": "thumb up",
+      "min_confidence": 0.9,
+      "min_duration_ms": 750
+    }
+  ]
+}

@@ -12,6 +12,7 @@ Environment=VINDEX_ADDR=127.0.0.1:8090
 Environment=VINDEX_DATA=/var/lib/vindex
 Environment=VINDEX_MEDIA=/srv/vindex/media
 Environment=VINDEX_THREADS=3
+Environment=VINDEX_PARALLEL=1
 Environment=HOME=/var/lib/vindex
 EnvironmentFile=-/etc/vindex.env
 StateDirectory=vindex

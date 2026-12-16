@@ -1,0 +1,8 @@
+services:
+  vindex:
+    user: "1000:1000"
+    volumes:
+      - index-data:/app/data
+
+volumes:
+  index-data:

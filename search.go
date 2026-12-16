@@ -15,21 +15,23 @@ import (
 )
 
 type Filter struct {
-	Kind string `json:"kind,omitempty"`
-	Text string `json:"text,omitempty"`
+	MinConfidence float64 `json:"min_confidence,omitempty" jsonschema:"Minimum stored detection score from 0 to 1. A positive value selects scored events such as gestures or sounds."`
+	MinDuration   int64   `json:"min_duration_ms,omitempty" jsonschema:"Minimum duration of the event or aligned phrase in milliseconds."`
+	Kind          string  `json:"kind,omitempty" jsonschema:"Event type. Choose speech, scene, gesture, silence, sound or visual."`
+	Text          string  `json:"text,omitempty" jsonschema:"Exact phrase within a transcript segment or label, ignoring case and common accents."`
 }
 type Condition struct {
 	Filter
-	Within int64 `json:"within_ms"`
+	Within int64 `json:"within_ms" jsonschema:"Maximum delay after the anchor ends in milliseconds. Range 1 to 600000."`
 }
 type Query struct {
 	Filter
-	ID     string      `json:"video_id"`
-	Visual string      `json:"visual,omitempty"`
-	After  []Condition `json:"after,omitempty"`
-	From   int64       `json:"from_ms,omitempty"`
-	To     int64       `json:"to_ms,omitempty"`
-	Limit  int         `json:"limit,omitempty"`
+	ID     string      `json:"video_id" jsonschema:"ID of a ready video."`
+	Visual string      `json:"visual,omitempty" jsonschema:"Description of a visible moment. Ranks frames by similarity. Omit text when using visual."`
+	After  []Condition `json:"after,omitempty" jsonschema:"Require every condition to begin after the same anchor, within its own time window."`
+	From   int64       `json:"from_ms,omitempty" jsonschema:"Start of the anchor time window in milliseconds."`
+	To     int64       `json:"to_ms,omitempty" jsonschema:"Exclusive end of the anchor time window in milliseconds."`
+	Limit  int         `json:"limit,omitempty" jsonschema:"Number of hits to return."`
 }
 type Hit struct {
 	Event
@@ -88,13 +90,53 @@ func dot(a, b []byte) float64 {
 	return result
 }
 
-func (a *App) scan(ctx context.Context, id string, f Filter, from, to int64, visit func(Event, []byte) bool) error {
+func (f Filter) validate() error {
 	if f.Kind != "" && !slices.Contains([]string{"speech", "visual", "scene", "silence", "sound", "gesture"}, f.Kind) {
 		return errors.New("invalid event kind")
+	}
+	if f.MinConfidence < 0 || f.MinConfidence > 1 || f.MinDuration < 0 {
+		return errors.New("min_confidence must be between 0 and 1 and min_duration_ms must be nonnegative")
+	}
+	if f.MinConfidence > 0 && f.Kind != "" && f.Kind != "gesture" && f.Kind != "sound" && f.Kind != "silence" {
+		return errors.New("min_confidence requires events with detection scores")
+	}
+	if f.Kind == "visual" && f.Text != "" {
+		return errors.New("use visual instead of text for semantic frame search")
 	}
 	if len(f.Text) > 1024 {
 		return errors.New("text is too long")
 	}
+	if f.Text != "" && len(tokens(f.Text)) == 0 {
+		return errors.New("text requires at least one word")
+	}
+	return nil
+}
+
+func (q *Query) validateFilters() error {
+	if q.Visual != "" {
+		if q.Text != "" || (q.Kind != "" && q.Kind != "visual") || len(q.Visual) > 1024 || strings.TrimSpace(q.Visual) == "" {
+			return errors.New("visual requires a standalone visual phrase")
+		}
+		q.Kind = "visual"
+	}
+	if err := q.Filter.validate(); err != nil {
+		return err
+	}
+	if len(q.After) > 5 {
+		return errors.New("use at most five after conditions")
+	}
+	for _, f := range q.After {
+		if f.Within < 1 || f.Within > 600000 || (f.Text == "" && f.Kind == "") {
+			return errors.New("each after condition needs a filter and within_ms between 1 and 600000")
+		}
+		if err := f.Filter.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) scan(ctx context.Context, id string, f Filter, from, to int64, visit func(Event, []byte) bool) error {
 	phrase := tokens(f.Text)
 	sql := `SELECT kind,start,end,label,confidence,words,vector FROM events WHERE video=? AND end>? AND start<?`
 	params := []any{id, from, to}
@@ -102,10 +144,11 @@ func (a *App) scan(ctx context.Context, id string, f Filter, from, to int64, vis
 		sql += " AND kind=?"
 		params = append(params, f.Kind)
 	}
+	if f.MinConfidence > 0 {
+		sql += " AND confidence>=?"
+		params = append(params, f.MinConfidence)
+	}
 	if f.Text != "" {
-		if len(phrase) == 0 {
-			return errors.New("text requires at least one word")
-		}
 		sql += " AND id IN (SELECT docid FROM phrases WHERE phrases MATCH ?)"
 		params = append(params, `"`+strings.Join(phrase, " ")+`"`)
 	}
@@ -130,7 +173,7 @@ func (a *App) scan(ctx context.Context, id string, f Filter, from, to int64, vis
 			return errors.New("invalid stored embedding")
 		}
 		for _, match := range align(event, phrase) {
-			if match.End > from && match.Start < to && !visit(match, vector) {
+			if match.End-match.Start >= f.MinDuration && match.End > from && match.Start < to && !visit(match, vector) {
 				return nil
 			}
 		}
@@ -149,18 +192,17 @@ func (a *App) search(ctx context.Context, q Query) ([]Hit, error) {
 	if q.Limit == 0 {
 		q.Limit = 20
 	}
-	if q.From < 0 || q.To <= q.From || q.Limit < 1 || q.Limit > 200 || len(q.After) > 5 {
+	if q.From < 0 || q.To <= q.From || q.Limit < 1 || q.Limit > 200 {
 		return nil, errors.New("invalid time window, limit or conditions")
+	}
+	if err = q.validateFilters(); err != nil {
+		return nil, err
 	}
 	var target []byte
 	if q.Visual != "" {
-		if q.Text != "" || (q.Kind != "" && q.Kind != "visual") || len(q.Visual) > 1024 || strings.TrimSpace(q.Visual) == "" {
-			return nil, errors.New("visual requires a standalone visual phrase")
-		}
 		if !slices.Contains(v.Tracks, "visual") {
 			return nil, errors.New("no visual track in this index")
 		}
-		q.Kind = "visual"
 		target, err = a.embed(ctx, q.Visual)
 		if err != nil {
 			return nil, err
@@ -168,9 +210,6 @@ func (a *App) search(ctx context.Context, q Query) ([]Hit, error) {
 	}
 	lists := make([][]Event, len(q.After))
 	for i, f := range q.After {
-		if f.Within < 1 || f.Within > 600000 || (f.Text == "" && f.Kind == "") {
-			return nil, errors.New("each after condition needs a filter and within_ms between 1 and 600000")
-		}
 		err = a.scan(ctx, q.ID, f.Filter, q.From, v.Duration, func(e Event, _ []byte) bool {
 			lists[i] = append(lists[i], e)
 			return true

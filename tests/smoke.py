@@ -13,6 +13,8 @@ from pathlib import Path
 
 import av
 
+from mcp_stdio import client, exercise_mcp
+
 
 def request(route, body=None, auth=True):
     headers = {"Authorization": "Bearer " + token} if auth else {}
@@ -100,3 +102,20 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request("/v1/videos", {"path": "sample.mp4", "language": "en"}) == job
         assert request("/v1/search", q) == hits
     print("Passed offline indexing, search, clip export, authentication and restart checks")
+    exercise_mcp(binary, env, vid)
+    with server(), client(binary, dict(env, VINDEX_MCP_READ_ONLY="0")) as (call, _):
+        submitted = call("index_video", path="sample.mp4", tracks=["scenes", "silence"])
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            shared = request("/v1/videos/" + submitted["id"])
+            if shared["status"] not in ("queued", "running"):
+                break
+            time.sleep(0.2)
+        assert shared["status"] == "ready", shared
+        assert call("video_status", video_id=submitted["id"])["events"] == shared["events"]
+        duplicate = request("/v1/videos", {"path": "sample.mp4", "tracks": ["silence", "scenes"]})
+        assert duplicate["id"] == submitted["id"] and duplicate["status"] == "ready"
+    print("Passed queue sharing between the live API and MCP stdio")
+    auto = json.loads(subprocess.check_output([binary, "index", "-tracks", "speech", "sample.mp4"], env=env))
+    assert auto["status"] == "ready" and not auto.get("language")
+    print("Passed automatic speech language mode on a clip without spoken words")
