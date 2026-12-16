@@ -1,0 +1,28 @@
+[Unit]
+Description=Vindex video indexing service
+After=local-fs.target
+
+[Service]
+Type=simple
+User=vindex
+Group=vindex
+WorkingDirectory=/opt/vindex
+ExecStart=/opt/vindex/vindex serve
+Environment=VINDEX_ADDR=127.0.0.1:8090
+Environment=VINDEX_DATA=/var/lib/vindex
+Environment=VINDEX_MEDIA=/srv/vindex/media
+Environment=VINDEX_THREADS=3
+Environment=HOME=/var/lib/vindex
+EnvironmentFile=-/etc/vindex.env
+StateDirectory=vindex
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=6G
+CPUQuota=400%
+Restart=on-failure
+TimeoutStopSec=25s
+
+[Install]
+WantedBy=multi-user.target

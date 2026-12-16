@@ -1,0 +1,10 @@
+/data/
+/models/
+/media/
+/vindex
+/.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+/.runtime/

@@ -1,0 +1,11 @@
+.git
+data
+media
+models
+.venv
+**/__pycache__
+vindex
+.env
+.DS_Store
+.runtime
+/tests/

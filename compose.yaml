@@ -1,0 +1,33 @@
+services:
+  vindex:
+    build: .
+    image: vindex:local
+    init: true
+    user: "${VINDEX_UID:-1000}:${VINDEX_GID:-1000}"
+    restart: unless-stopped
+    stop_grace_period: 25s
+    cpus: 4
+    mem_limit: 6g
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m,mode=1777
+    environment:
+      VINDEX_ADDR: "0.0.0.0:8090"
+      VINDEX_THREADS: "${VINDEX_THREADS:-3}"
+      VINDEX_TOKEN: "${VINDEX_TOKEN:?Run make server-init first}"
+    volumes:
+      - ./media:/app/media:ro
+      - ./models:/app/models
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:${VINDEX_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
