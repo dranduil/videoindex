@@ -216,7 +216,7 @@ For temporal search, each condition applies to the end of the same anchor event.
 }
 ```
 
-Send this JSON to `POST /v1/search`. Results include the matched time interval, the anchor label, optional word times, follow-up events and a suggested clip with two seconds of surrounding context. Use `clip_start_ms` and `clip_end_ms` for a preview, adjusting longer intervals as needed. Clip requests are limited to one minute and one concurrent export. The server re-encodes video to H.264 and the first available audio track to AAC. It leaves the original untouched.
+Send this JSON to `POST /v1/search`. Results include the matched time interval, the anchor label, optional word times, follow-up events and a suggested clip with two seconds of surrounding context. Use `clip_start_ms` and `clip_end_ms` for a preview, adjusting longer intervals as needed. Clip requests are limited to one minute and one concurrent export. The server re-encodes video to H.264 and the selected audio track to AAC. It leaves the original untouched.
 
 ```sh
 curl -fsS -H "$auth" "$base/videos/$id/clip?start_ms=2000&end_ms=6000" -o preview.mp4
@@ -233,6 +233,16 @@ curl -fsS -H "$auth" "$base/videos/$id/clip?start_ms=2000&end_ms=6000" -o previe
 | `from_ms`, `to_ms` | Optional time range for anchor events. End is exclusive. |
 | `after` | Up to five independent conditions. Each needs `kind` or `text` and a `within_ms` value from 1 to 600000. |
 | `limit` | Defaults to 20 and accepts 1 to 200. Text results are chronological. Visual results are ranked. |
+
+### iPhone Spatial Audio
+
+Index the original MOV directly. Speech, silence, sound recognition, audio previews and clip exports use the same track selection. Ordinary files keep their first audio track.
+
+For a MOV with Apple Spatial Audio (APAC) first, native macOS can use the included Swift helper and AVFoundation to stream a stereo mix. This requires the Xcode Command Line Tools and a macOS version with APAC decoding support. Previews and clip exports read the requested interval. Analysis and WAV previews use mono at 16 kHz. MP4 exports contain AAC, without spatial metadata.
+
+On Linux, in Docker or when native decoding cannot start, Vindex chooses a decodable companion track, preferring the default one. This is typically the iPhone stereo AAC track. An APAC-only file requires a compatible decoder. If decoding fails after samples have been emitted, the job stops to avoid duplicate timestamps. Resubmit previously failed jobs with the same indexing options to retry.
+
+To check the native decoder, set `VINDEX_APAC_FIXTURE` to the local path of a dual-track iPhone MOV with speech in the first six seconds and run `PYTHONPATH=worker .venv/bin/python -m unittest discover -s tests -p test_media.py`. The fixture stays local.
 
 ## Indexing behavior
 
